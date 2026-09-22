@@ -5,6 +5,7 @@ import type { WorkPlanWithItems, AuthSession, UserWithAssignment, ResolvedWorkPe
 import { fetchUsersWithAssignments, markWorkPlanPermit, fetchServiceWorkPermitTypes } from '@/lib/api-client'
 import { isWorkerOnDuty } from '@/lib/shifts'
 import { rankAtLeast, isPermitIssuerPosition, WORK_ASSIGNMENT_ROLE_LABELS } from '@/lib/permitRoles'
+import { otInstructionShortLabel, parseInstructionNums } from '@/lib/otInstructions'
 import { useConfirm } from '@/components/ConfirmDialog'
 import WorkerPicker from '@/components/journal/WorkerPicker'
 
@@ -745,6 +746,19 @@ export default function WorkPermitModal({ plan, session, onClose, onPermitPrinte
                     placeholder="10, 14, 15, 41, 65, 190"
                     className={inp}
                   />
+                  {/* Что означает каждый номер — реестр ИОТ ГБУ «Гормост» (src/lib/otInstructions.ts) */}
+                  {parseInstructionNums(instructionNums).length > 0 && (
+                    <div className={`mt-1.5 text-[10px] leading-relaxed space-y-0.5 max-h-24 overflow-y-auto ${subtitleText}`}>
+                      {parseInstructionNums(instructionNums).map(n => {
+                        const title = otInstructionShortLabel(n)
+                        return (
+                          <div key={n} className={title ? '' : 'text-red-400/80'}>
+                            №{n} — {title ?? 'нет в реестре ИОТ, проверьте номер'}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
