@@ -11,6 +11,7 @@ import {
   fetchUsersWithAssignments,
 } from '@/lib/api-client'
 import { isWorkerOnDuty, getShiftForDate } from '@/lib/shifts'
+import { rankAtLeast } from '@/lib/permitRoles'
 import { WORK_PLAN_STATUS_CONFIG } from '@/types'
 import StatusPlanBadge from '@/components/help/StatusPlanBadge'
 import WithTooltip from '@/components/help/WithTooltip'
@@ -582,8 +583,10 @@ function SplitViewPlanCard({
   const [showPermit, setShowPermit] = useState(false)
 
   const activeItem = plan.items.find(i => i.id === activeItemId)
-  const activeAssignments = itemAssignmentsMap.get(activeItemId ?? '') ?? []
-  const activeAssignedIds = new Set(activeAssignments.map(a => a.user_id))
+  const activeAssignedIds = useMemo(() => {
+    const activeAssignments = itemAssignmentsMap.get(activeItemId ?? '') ?? []
+    return new Set(activeAssignments.map(a => a.user_id))
+  }, [itemAssignmentsMap, activeItemId])
 
   // Detect plans pre-staffed by service head (workers[] set, no work_assignments yet)
   const headAssignedItems = plan.items.filter(i => i.workers.length > 0)
@@ -598,13 +601,13 @@ function SplitViewPlanCard({
   const totalRequired = plan.items.reduce((s, i) => s + (i.required_workers || 0) + (i.required_foremen || 0), 0)
   const allFilled = totalRequired > 0 && totalAssigned >= totalRequired
 
-  // Which role_levels correspond to each assignment role
-  const ROLE_LEVEL_FILTER: Record<WorkAssignmentRole, string[]> = {
-    WORKER:    ['WORKER', 'DRIVER'],
-    BRIGADIER: ['FOREMAN'],
-    MASTER:    ['FOREMAN', 'HEAD'],
-    ITR:       ['SPECIALIST', 'CHIEF_ENGINEER', 'HEAD', 'ZAMPORAB', 'DISPATCHER', 'HR'],
-    DRIVER:    ['DRIVER'],
+  // Кандидаты на роль бригады — по должностной лестнице (src/lib/permitRoles),
+  // не по системной role_level: реальный бригадир часто не имеет доступа в
+  // панель мастера, а должность «Мастер»/«ИТР» перекрывает более низкие роли.
+  const matchesPickerRole = (u: UserWithAssignment, role: WorkAssignmentRole): boolean => {
+    if (role === 'DRIVER') return u.role_level === 'DRIVER' || /водит|машинист/i.test(u.position ?? '')
+    if (role === 'WORKER') return true // рядовая роль в бригаде — годится любой на смене
+    return rankAtLeast(u.position, role) // BRIGADIER/MASTER/ITR — свой ранг и выше
   }
 
   // Workers shown in right panel (filtered by search + workerFilter + pickerRole)
@@ -613,8 +616,7 @@ function SplitViewPlanCard({
     if (workerFilter === 'free') list = list.filter(u => !workerBusyMap.has(u.user_id))
     // Filter by role type when item is active
     if (activeItemId) {
-      const allowed = ROLE_LEVEL_FILTER[pickerRole]
-      list = list.filter(u => allowed.includes(u.role_level))
+      list = list.filter(u => matchesPickerRole(u, pickerRole))
     }
     if (search.trim()) {
       const q = search.toLowerCase()
@@ -628,7 +630,7 @@ function SplitViewPlanCard({
       const bBusy = workerBusyMap.has(b.user_id) ? 1 : 0
       return aBusy - bBusy
     })
-  }, [serviceWorkers, workerFilter, workerBusyMap, search, activeAssignedIds, pickerRole, activeItemId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [serviceWorkers, workerFilter, workerBusyMap, search, activeAssignedIds, pickerRole, activeItemId])
 
   const handleAdd = async (userId: string) => {
     if (!activeItemId || activeAssignedIds.has(userId)) return

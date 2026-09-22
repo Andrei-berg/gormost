@@ -1,5 +1,6 @@
 'use client'
 import { useState, useEffect, useCallback } from 'react'
+import Link from 'next/link'
 import AuthGuard from '@/components/AuthGuard'
 import Header from '@/components/Header'
 import {
@@ -33,7 +34,7 @@ const ROLES: { value: RoleLevel; label: string; defaultPosition: string }[] = [
   { value: 'DRIVER',          label: 'Водитель',           defaultPosition: 'Водитель' },
 ]
 
-type Tab = 'users' | 'shifts' | 'services' | 'categories' | 'objects' | 'constructions' | 'work_types' | 'aliases' | 'changelog'
+type Tab = 'users' | 'shifts' | 'services' | 'categories' | 'objects' | 'constructions' | 'work_types' | 'aliases' | 'changelog' | 'journal_planner'
 
 export default function AdminPage() {
   return (
@@ -56,6 +57,7 @@ function Content({ session }: { session: AuthSession }) {
     { id: 'work_types', label: 'Виды работ', emoji: '🔧' },
     { id: 'aliases', label: 'Синонимы', emoji: '🔗' },
     { id: 'changelog', label: 'Журнал', emoji: '📋' },
+    { id: 'journal_planner', label: 'Журнал планов', emoji: '📒' },
   ]
 
   return (
@@ -83,6 +85,28 @@ function Content({ session }: { session: AuthSession }) {
       {tab === 'work_types' && <WorkTypeAttributesTab />}
       {tab === 'aliases' && <AliasManagerTab />}
       {tab === 'changelog' && <ChangelogTab />}
+      {tab === 'journal_planner' && <JournalPlannerTab />}
+    </div>
+  )
+}
+
+// Журнал планов временно убран из общей навигации — открывается только отсюда
+// (полноценная отдельная страница, см. src/app/journal/page.tsx).
+function JournalPlannerTab() {
+  return (
+    <div className="glass rounded-xl border border-amber-500/20 p-8 flex flex-col items-center text-center gap-3">
+      <div className="text-4xl">📒</div>
+      <div className="text-white font-semibold">Журнал планов</div>
+      <div className="text-white/50 text-sm max-w-md">
+        Ежедневное планирование по объектам и службам. Убран из общего меню до
+        доработки — открывается напрямую отсюда.
+      </div>
+      <Link
+        href="/journal"
+        className="mt-2 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-sm font-medium transition-colors"
+      >
+        Открыть журнал планов →
+      </Link>
     </div>
   )
 }

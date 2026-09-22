@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import type { WorkPlanWithItems, AuthSession, UserWithAssignment, ResolvedWorkPermitType, WorkerName } from '@/types'
 import { fetchUsersWithAssignments, markWorkPlanPermit, fetchServiceWorkPermitTypes } from '@/lib/api-client'
 import { isWorkerOnDuty } from '@/lib/shifts'
+import { rankAtLeast, isPermitIssuerPosition, WORK_ASSIGNMENT_ROLE_LABELS } from '@/lib/permitRoles'
 import { useConfirm } from '@/components/ConfirmDialog'
 import WorkerPicker from '@/components/journal/WorkerPicker'
 
@@ -118,7 +119,7 @@ interface PermitFields {
   endDate:             string
   issuedBy:            string
   issuedByPosition:    string
-  workers:             string[]
+  workers:             Array<{ name: string; position: string }>
   vehicles:            string[]
   vehicleNotes:        string
   // work-type specific
@@ -164,25 +165,14 @@ function generateHTML(f: PermitFields): string {
       ${td(bothShort, 'width:120px')}
     </tr>`).join('')
 
-  // Work items table (point 5 — перечень работ из плана)
-  const workItemRows = f.workItems.map((item, i) => {
-    const time = item.timeStart ? `${item.timeStart}${item.timeEnd ? `–${item.timeEnd}` : ''}` : ''
-    return `<tr>
-      ${td(String(i + 1), 'text-align:center;width:30px')}
-      ${td(item.location || '', 'width:180px')}
-      ${td(item.description || '')}
-      ${td(time, 'width:80px;text-align:center')}
-    </tr>`
-  }).join('')
-
   // Workers table — 8 rows minimum
   const workerRows = Array.from({ length: Math.max(8, f.workers.length + 2) }, (_, i) => {
-    const name = f.workers[i] ?? ''
+    const w = f.workers[i]
     return `<tr style="height:22px">
       ${td(String(i + 1), 'text-align:center;width:30px')}
-      ${td(name, 'min-width:160px')}
-      ${td('', 'min-width:140px')}
-      ${td(name ? supervisorShort : '', 'width:100px;text-align:center')}
+      ${td(w?.name ?? '', 'min-width:160px')}
+      ${td(w?.position ?? '', 'min-width:140px')}
+      ${td(w ? supervisorShort : '', 'width:100px;text-align:center')}
       ${td('', 'width:120px')}
     </tr>`
   }).join('')
@@ -246,18 +236,26 @@ function generateHTML(f: PermitFields): string {
     Действителен до &laquo;<span class="underline">&nbsp;${validD.day}&nbsp;</span>&raquo;&nbsp;${validD.month}&nbsp;${validD.year}&nbsp;г.
   </p>
 
-  <p style="margin-top:8px">
+  <p class="section-title" style="margin-top:8px">1.&nbsp;Руководитель работ / Ответственный исполнитель работ</p>
+  <p>
     <b>Руководитель работ:</b>&nbsp;${f.supervisor || '___________________________'},&nbsp;${f.supervisorPosition || '________________________'}
     <br><span style="font-size:9pt;color:#555;padding-left:140px">(Ф.И.О, должность)</span>
   </p>
 
   <p>
-    <b>1.&nbsp;Ответственный исполнитель работ:</b>&nbsp;${f.executor || '___________________________'},&nbsp;${f.executorPosition || '________________________'}
+    <b>Ответственный исполнитель работ:</b>&nbsp;${f.executor || '___________________________'},&nbsp;${f.executorPosition || '________________________'}
     <br><span style="font-size:9pt;color:#555;padding-left:200px">(Ф.И.О, должность)</span>
   </p>
 
+  ${f.workItems.length > 0 || f.customWorkLabel ? `
+  <p class="section-title" style="margin-top:8px">2.&nbsp;На выполнение работ:</p>
+  <p>
+    ${f.workItems.map(i => `${i.location || ''} — ${i.description || ''}${i.timeStart ? ` (${i.timeStart}${i.timeEnd ? `–${i.timeEnd}` : ''})` : ''}`).join('; ')}
+    ${f.customWorkLabel ? `${f.workItems.length > 0 ? '; ' : ''}${f.customWorkLabel}` : ''}
+  </p>` : ''}
+
   <p style="margin-top:8px">
-    <b>Опасные производственные факторы</b>, которые действуют или могут возникнуть независимо от выполняемой работы в местах её производства:
+    <b>3.&nbsp;Опасные производственные факторы</b>, которые действуют или могут возникнуть независимо от выполняемой работы в местах её производства:
     &nbsp;${f.factors}
   </p>
 
@@ -284,19 +282,7 @@ function generateHTML(f: PermitFields): string {
     &laquo;<span class="underline">&nbsp;${endD.day}&nbsp;</span>&raquo;&nbsp;${endD.month}&nbsp;${endD.year}&nbsp;г.
   </p>
 
-  ${f.workItems.length > 0 || f.customWorkLabel ? `
-  <p class="section-title">5.&nbsp;Наименование мероприятий (виды работ из плана):${f.customWorkLabel ? `&nbsp;<span style="font-weight:normal">${f.customWorkLabel}</span>` : ''}</p>
-  <table>
-    <thead><tr>
-      ${th('№', 'width:30px')}
-      ${th('Место / Объект', 'width:180px')}
-      ${th('Наименование работ')}
-      ${th('Время', 'width:80px')}
-    </tr></thead>
-    <tbody>${workItemRows}</tbody>
-  </table>` : ''}
-
-  <p class="section-title">В процессе производства работ необходимо выполнить следующие мероприятия:</p>
+  <p class="section-title">5.&nbsp;В процессе производства работ необходимо выполнить следующие мероприятия:</p>
 
   <table>
     <thead><tr>
@@ -350,13 +336,13 @@ function generateHTML(f: PermitFields): string {
       <span style="white-space:nowrap;font-size:9pt;color:#666">(подпись)</span>
     </div>
 
-    <p style="margin-top:10px">Письменное разрешение действующей организации (эксплуатирующей организации) на производство работ имеется.</p>
+    <p style="margin-top:10px"><b>8.</b>&nbsp;Письменное разрешение действующей организации (эксплуатирующей организации) на производство работ имеется <span style="font-size:9pt;color:#777">(при работе на территории другой организации)</span>.</p>
     <p>Мероприятия по безопасности производства (в том числе строительного) согласованы&nbsp;<span style="border-bottom:1px solid #000;display:inline-block;flex:1;min-width:200px">&nbsp;</span></p>
     <p style="font-size:9pt;color:#555">(должность, Ф.И.О., подпись уполномоченного представителя действующего предприятия или эксплуатирующей организации)</p>
 
-    <p style="margin-top:8px">Рабочее место и условия труда проверил. Мероприятия по безопасности работ, указанные в наряде-допуске, выполнены.</p>
-    <p>
-      <b>9.&nbsp;Разрешаю приступить к выполнению работ.</b><br>
+    <p style="margin-top:8px">
+      <b>9.</b>&nbsp;Рабочее место и условия труда проверил. Мероприятия по безопасности работ, указанные в наряде-допуске, выполнены.<br>
+      Разрешаю приступить к выполнению работ.<br>
       Руководитель работ:&nbsp;${f.supervisor || '______________________'},&nbsp;${f.supervisorPosition || '______________________'}
     </p>
     <div style="display:flex;gap:60px;align-items:flex-end;margin-top:4px">
@@ -364,10 +350,10 @@ function generateHTML(f: PermitFields): string {
       <span style="flex:1;border-bottom:1px solid #000"></span>
     </div>
 
-    <p style="margin-top:10px">Наряд-допуск продлён до&nbsp;<span style="border-bottom:1px solid #000;display:inline-block;min-width:200px">&nbsp;</span></p>
+    <p style="margin-top:10px"><b>10.</b>&nbsp;Наряд-допуск продлён до&nbsp;<span style="border-bottom:1px solid #000;display:inline-block;min-width:200px">&nbsp;</span></p>
     <p style="font-size:9pt;color:#555">(дата, подпись лица, выдавшего наряд-допуск)</p>
 
-    <p style="margin-top:8px">Работа выполнена в полном объёме. Материал, инструмент, приспособления убраны. Люди выведены. Наряд-допуск закрыт.</p>
+    <p style="margin-top:8px"><b>11.</b>&nbsp;Работа выполнена в полном объёме. Материал, инструмент, приспособления убраны. Люди выведены. Наряд-допуск закрыт.</p>
     <div style="display:flex;gap:40px;margin-top:6px">
       <div style="flex:1">
         <div>Руководитель работ</div>
@@ -385,38 +371,22 @@ function generateHTML(f: PermitFields): string {
   </div>
 
   <div class="footer-note">
-    К приказу ГБУ «Гормост» от «09» января 2025 г. № 1
+    К приказу ГБУ «Гормост» от «12» января 2026 г. № 2
   </div>
 </body>
 </html>`
 }
 
 // ─── Permit picker helpers ─────────────────────────────────────────────────
-
-function getPermitRoleGroup(u: UserWithAssignment): 'itr' | 'master' | 'brigadier' | 'other' {
-  const rl  = u.role_level.toLowerCase()
-  const pos = (u.position ?? '').toLowerCase()
-  if (['head', 'chief_engineer', 'specialist', 'zamporab', 'hr', 'safety_engineer'].includes(rl)) return 'itr'
-  if (pos.includes('бригадир')) return 'brigadier'
-  if (rl === 'foreman') return 'master'
-  return 'other'
-}
+// Роль в наряде — по должностной лестнице src/lib/permitRoles.ts (текстовое
+// поле position), а не по role_level (системный доступ в панели — другое
+// измерение, см. CLAUDE.md).
 
 function isUserOnDutyDate(u: UserWithAssignment, dateStr: string): boolean {
   const a = u.assignment
   if (!a || !a.schedule_code) return false
   return isWorkerOnDuty({ ...a, schedule_code: a.schedule_code }, new Date(dateStr + 'T00:00:00'))
 }
-
-// ─── Issuer role cascade ───────────────────────────────────────────────────
-
-type IssuerRole = 'head' | 'energetik' | 'chief'
-
-const ISSUER_OPTIONS: Array<{ key: IssuerRole; label: string; position: string }> = [
-  { key: 'head',       label: 'Начальник службы',  position: 'начальник службы' },
-  { key: 'energetik',  label: 'Главный энергетик',  position: 'главный энергетик' },
-  { key: 'chief',      label: 'Главный инженер',    position: 'главный инженер' },
-]
 
 // ─── Modal component ───────────────────────────────────────────────────────
 
@@ -459,13 +429,16 @@ export default function WorkPermitModal({ plan, session, onClose, onPermitPrinte
   const typesById = new Map(typesList.map(t => [t.id, t]))
   const workTypeCfg = typesById.get(workTypeKey) ?? EMPTY_WORK_TYPE
 
+  // п.3 факторы / инструктаж (п.4 мера 3) — по умолчанию подтягиваются из вида
+  // работ; null = «следовать каталогу», строка = ручная правка на этот наряд
+  // (каталожное значение при этом не трогаем — оно живёт в work_permit_types).
+  const [factorsOverride,         setFactorsOverride]         = useState<string | null>(null)
+  const [instructionNumsOverride, setInstructionNumsOverride] = useState<string | null>(null)
+  const factors         = factorsOverride         ?? workTypeCfg.factors
+  const instructionNums = instructionNumsOverride ?? workTypeCfg.instructionNums
+
   const nextDay = addDay(plan.plan_date)
 
-  // Auto-detect issuer role from session
-  const defaultIssuerRole: IssuerRole =
-    session.role_level === 'CHIEF_ENGINEER' ? 'chief' : 'head'
-
-  const [issuerRole,         setIssuerRole]         = useState<IssuerRole>(defaultIssuerRole)
   const [permitNumber,       setPermitNumber]       = useState('')
   const [issueDate,          setIssueDate]          = useState(plan.plan_date)
   const [validUntil,         setValidUntil]         = useState(nextDay)
@@ -488,30 +461,22 @@ export default function WorkPermitModal({ plan, session, onClose, onPermitPrinte
     [...new Set(plan.items.flatMap(i => i.workers))].map(name => ({ user_id: null, name, role: 'WORKER' as const }))
   )
 
-  // Issuer (point 7) — журнал шапка дня (Отв.) wins; else auto-fill from session.
+  // Issuer (п.7, приказ №2 п.18.1) — журнал шапка дня (Отв.) wins; else
+  // auto-fill from session, если должность текущего пользователя сама вправе
+  // выдавать наряд.
+  const [issuedByUserId,     setIssuedByUserId]     = useState('')
   const [issuedBy,           setIssuedBy]           = useState(
     permitDefaults?.issuedBy
-      ?? ((session.role_level === 'HEAD' || session.role_level === 'CHIEF_ENGINEER')
-        ? (session.full_name ?? '')
-        : '')
+      ?? (isPermitIssuerPosition(session.position) ? (session.full_name ?? '') : '')
   )
   const [issuedByPosition,   setIssuedByPosition]   = useState(
-    session.role_level === 'CHIEF_ENGINEER'
-      ? 'главный инженер'
-      : ISSUER_OPTIONS.find(o => o.key === 'head')?.position ?? ''
+    isPermitIssuerPosition(session.position) ? (session.position ?? '') : ''
   )
 
-  const handleIssuerRoleChange = (role: IssuerRole) => {
-    setIssuerRole(role)
-    const opt = ISSUER_OPTIONS.find(o => o.key === role)!
-    setIssuedByPosition(opt.position)
-    if (role === 'head' && session.role_level === 'HEAD') {
-      setIssuedBy(session.full_name ?? '')
-    } else if (role === 'chief' && session.role_level === 'CHIEF_ENGINEER') {
-      setIssuedBy(session.full_name ?? '')
-    } else {
-      setIssuedBy('')
-    }
+  const handleIssuerSelect = (u: UserWithAssignment) => {
+    setIssuedByUserId(u.user_id)
+    setIssuedBy(u.full_name)
+    setIssuedByPosition(u.position ?? '')
   }
 
   // Switching service reloads its types via the effect (which resets workTypeKey).
@@ -535,15 +500,27 @@ export default function WorkPermitModal({ plan, session, onClose, onPermitPrinte
   // выдаётся на работы, относящиеся к деятельности службы, и её составом).
   // On-duty first; if nobody from the service is on duty that day, fall back to
   // all of the SERVICE (never other services).
-  const sup_ownOnDuty = allUsers.filter(u => u.service_id === plan.service_id && ['itr','master'].includes(getPermitRoleGroup(u)) && isUserOnDutyDate(u, plan.plan_date))
-  const sup_ownAll    = allUsers.filter(u => u.service_id === plan.service_id && ['itr','master'].includes(getPermitRoleGroup(u)))
+  // Руководитель работ — приказ п.18.2: производитель работ/инженер/отдел
+  // техн.надзора/мастер, т.е. должностной ранг МАСТЕР и выше (ИТР перекрывает).
+  const sup_ownOnDuty = allUsers.filter(u => u.service_id === plan.service_id && rankAtLeast(u.position, 'MASTER') && isUserOnDutyDate(u, plan.plan_date))
+  const sup_ownAll    = allUsers.filter(u => u.service_id === plan.service_id && rankAtLeast(u.position, 'MASTER'))
   const supervisorOwn = sup_ownOnDuty.length > 0 ? sup_ownOnDuty : sup_ownAll
 
-  // Brigadiers (ответственный исполнитель) — same rule, strictly own service.
-  const isBrigadierUser = (u: UserWithAssignment) => u.role_level.toLowerCase() === 'foreman'
-  const brig_ownOnDuty    = allUsers.filter(u => u.service_id === plan.service_id && isBrigadierUser(u) && isUserOnDutyDate(u, plan.plan_date))
-  const brig_ownAll       = allUsers.filter(u => u.service_id === plan.service_id && isBrigadierUser(u))
-  const brigadierOwn   = brig_ownOnDuty.length  > 0 ? brig_ownOnDuty  : brig_ownAll
+  // Ответственный исполнитель (бригадир) — приказ п.18.2/18.3: обычно
+  // бригадир, но мастер/ИТР могут его подменить — ранг БРИГАДИР и выше.
+  const brig_ownOnDuty = allUsers.filter(u => u.service_id === plan.service_id && rankAtLeast(u.position, 'BRIGADIER') && isUserOnDutyDate(u, plan.plan_date))
+  const brig_ownAll    = allUsers.filter(u => u.service_id === plan.service_id && rankAtLeast(u.position, 'BRIGADIER'))
+  const brigadierOwn  = brig_ownOnDuty.length > 0 ? brig_ownOnDuty : brig_ownAll
+
+  // Выдающий наряд (приказ п.18.1) — конкретный список должностей своей
+  // службы выбранного вида работ; руководство (гл.инженер/админ/руководитель)
+  // вправе выдавать наряд для любой службы.
+  const issuerCandidates = allUsers.filter(u =>
+    isPermitIssuerPosition(u.position) &&
+    (u.service_id === workServiceId || ['CHIEF_ENGINEER', 'ADMIN', 'BOSS'].includes(u.role_level))
+  )
+  const issuerOnDuty = issuerCandidates.filter(u => isUserOnDutyDate(u, plan.plan_date))
+  const issuerOwn    = issuerOnDuty.length > 0 ? issuerOnDuty : issuerCandidates
 
   const allVehicles: string[] = plan.items.flatMap(i =>
     (i as WorkPlanWithItems['items'][number] & { vehicles?: Array<{ name: string; plate?: string }> }).vehicles?.map(v =>
@@ -572,11 +549,11 @@ export default function WorkPermitModal({ plan, session, onClose, onPermitPrinte
     endDate,
     issuedBy,
     issuedByPosition,
-    workers:      crew.map(c => c.name),
+    workers:      crew.map(c => ({ name: c.name, position: WORK_ASSIGNMENT_ROLE_LABELS[c.role] })),
     vehicles:     allVehicles,
     vehicleNotes,
-    factors:       workTypeCfg.factors,
-    instructionNums: workTypeCfg.instructionNums,
+    factors,
+    instructionNums,
     isRoadWork:    workTypeCfg.isRoadWork,
     duringMeasure2: workTypeCfg.duringMeasure2,
     customWorkLabel,
@@ -718,14 +695,58 @@ export default function WorkPermitModal({ plan, session, onClose, onPermitPrinte
             )}
 
             {workTypeKey && typesById.has(workTypeKey) && (
-              <>
-                <div className={`mt-2 text-[10px] leading-relaxed ${subtitleText}`}>
-                  <span className="font-medium">Факторы:</span> {workTypeCfg.factors}
+              <div className="mt-2 space-y-2">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className={lbl}>3. Опасные факторы</label>
+                    {factorsOverride === null ? (
+                      <span className={`text-[9px] px-1.5 py-0.5 rounded ${lightMode ? 'bg-indigo-50 text-indigo-600' : 'bg-indigo-500/10 text-indigo-300'}`}>
+                        🔗 из вида работ «{workTypeCfg.label}»
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setFactorsOverride(null)}
+                        className={`text-[9px] px-1.5 py-0.5 rounded ${lightMode ? 'bg-amber-50 text-amber-600' : 'bg-amber-500/10 text-amber-300'}`}
+                        title="Вернуть текст из вида работ"
+                      >
+                        ✏️ изменено вручную — сбросить
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    value={factors}
+                    onChange={e => setFactorsOverride(e.target.value)}
+                    rows={2}
+                    className={`${inp} resize-none`}
+                  />
                 </div>
-                <div className={`mt-1 text-[10px] ${subtitleText}`}>
-                  <span className="font-medium">Инструкции:</span> №&nbsp;{workTypeCfg.instructionNums}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className={lbl}>4. Инструкции целевого инструктажа</label>
+                    {instructionNumsOverride === null ? (
+                      <span className={`text-[9px] px-1.5 py-0.5 rounded ${lightMode ? 'bg-indigo-50 text-indigo-600' : 'bg-indigo-500/10 text-indigo-300'}`}>
+                        🔗 из вида работ «{workTypeCfg.label}»
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setInstructionNumsOverride(null)}
+                        className={`text-[9px] px-1.5 py-0.5 rounded ${lightMode ? 'bg-amber-50 text-amber-600' : 'bg-amber-500/10 text-amber-300'}`}
+                        title="Вернуть текст из вида работ"
+                      >
+                        ✏️ изменено вручную — сбросить
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    value={instructionNums}
+                    onChange={e => setInstructionNumsOverride(e.target.value)}
+                    placeholder="10, 14, 15, 41, 65, 190"
+                    className={inp}
+                  />
                 </div>
-              </>
+              </div>
             )}
             <div className="mt-2">
               <label className={lbl}>Произвольный вид работ (вписать вручную)</label>
@@ -806,6 +827,15 @@ export default function WorkPermitModal({ plan, session, onClose, onPermitPrinte
               <span className={`text-[9px] px-1.5 py-0.5 rounded ${lightMode ? 'bg-emerald-50 text-emerald-600' : 'bg-emerald-500/10 text-emerald-400'}`}>
                 бригадир службы
               </span>
+              {workTypeCfg.isRoadWork ? (
+                <span className={`text-[9px] px-1.5 py-0.5 rounded ${lightMode ? 'bg-red-50 text-red-600' : 'bg-red-500/10 text-red-400'}`}>
+                  обязателен на проезжей части (п.18.3)
+                </span>
+              ) : (
+                <span className={`text-[9px] px-1.5 py-0.5 rounded ${lightMode ? 'bg-gray-100 text-gray-500' : 'bg-white/8 text-white/35'}`}>
+                  необязателен вне проезжей части (п.18.3)
+                </span>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -919,57 +949,51 @@ export default function WorkPermitModal({ plan, session, onClose, onPermitPrinte
             )}
           </div>
 
-          {/* Issuer (п.7) — cascade: Начальник → Гл. энергетик → Гл. инженер */}
+          {/* Issuer (п.7, приказ п.18.1) — список конкретных должностей своей службы */}
           <div className={sectionBg}>
             <div className={`text-[10px] uppercase tracking-wider mb-3 ${subtitleText}`}>
-              7. Наряд-допуск выдал — выберите кто подписывает
+              7. Наряд-допуск выдал — по перечню должностей приказа №2 п.18.1
             </div>
-
-            {/* Cascade toggle */}
-            <div className="flex gap-1.5 mb-3 flex-wrap">
-              {ISSUER_OPTIONS.map(opt => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => handleIssuerRoleChange(opt.key)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all ${
-                    issuerRole === opt.key
-                      ? lightMode
-                        ? 'bg-blue-600 border-blue-600 text-white'
-                        : 'bg-blue-500/25 border-blue-500/50 text-blue-300'
-                      : lightMode
-                        ? 'bg-white border-gray-300 text-gray-600 hover:bg-gray-50'
-                        : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            {issuerRole !== 'head' && (
-              <div className={`text-[10px] mb-3 px-2 py-1.5 rounded-lg ${
-                lightMode ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-amber-500/8 text-amber-400/80 border border-amber-500/15'
-              }`}>
-                {issuerRole === 'energetik'
-                  ? 'Главный энергетик подписывает при отсутствии начальника службы'
-                  : 'Главный инженер подписывает при отсутствии начальника службы и главного энергетика'}
-              </div>
-            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className={lbl}>ФИО подписывающего</label>
-                <input
-                  value={issuedBy}
-                  onChange={e => setIssuedBy(e.target.value)}
-                  placeholder={issuerRole === 'head' ? session.full_name ?? 'Фамилия И.О.' : 'Фамилия И.О.'}
+                <select
+                  value={issuedByUserId}
+                  onChange={e => {
+                    const u = allUsers.find(u => u.user_id === e.target.value)
+                    if (u) handleIssuerSelect(u)
+                    else { setIssuedByUserId(''); setIssuedBy('') }
+                  }}
                   className={inp}
-                />
+                >
+                  <option value="">— выбрать из списка —</option>
+                  {issuerOwn.length > 0 ? (
+                    <optgroup label={issuerOnDuty.length > 0 ? `на смене (${issuerOwn.length})` : `все (${issuerOwn.length})`}>
+                      {issuerOwn.map(u => (
+                        <option key={u.user_id} value={u.user_id}>
+                          {u.full_name}{u.position ? ` (${u.position})` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : (
+                    <option value="" disabled>Нет подходящих должностей — впишите ФИО вручную</option>
+                  )}
+                </select>
               </div>
               <div>
                 <label className={lbl}>Должность</label>
                 <input value={issuedByPosition} onChange={e => setIssuedByPosition(e.target.value)} className={inp} />
               </div>
+            </div>
+            <div className="mt-2">
+              <label className={lbl}>ФИО вручную (если нет в списке)</label>
+              <input
+                value={issuedByUserId ? '' : issuedBy}
+                onChange={e => { setIssuedBy(e.target.value); setIssuedByUserId('') }}
+                placeholder="Фамилия И.О."
+                className={inp}
+              />
             </div>
           </div>
 

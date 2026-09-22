@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchUsersWithAssignments } from '@/lib/api-client'
 import { isWorkerOnDuty } from '@/lib/shifts'
+import { permitRank } from '@/lib/permitRoles'
 import type { UserWithAssignment, WorkAssignmentRole, WorkerName } from '@/types'
 
 const ROLES: { value: WorkAssignmentRole; label: string }[] = [
@@ -18,13 +19,13 @@ const ROLES: { value: WorkAssignmentRole; label: string }[] = [
 ]
 
 // Guess a sensible default role from the employee's position / HR category.
+// Должностная лестница рабочий < бригадир < мастер < ИТР — единый источник
+// правды в src/lib/permitRoles.ts (не дублировать эту логику по компонентам).
 function defaultRole(u: { position: string | null; category: 'ИТР' | 'рабочий' | null }): WorkAssignmentRole {
   const p = (u.position ?? '').toLowerCase()
-  if (p.includes('бригадир')) return 'BRIGADIER'
-  if (p.includes('мастер'))   return 'MASTER'
   if (p.includes('водит') || p.includes('машинист')) return 'DRIVER'
-  if (u.category === 'ИТР' || p.includes('инженер') || p.includes('начальник')) return 'ITR'
-  return 'WORKER'
+  if (u.category === 'ИТР') return 'ITR'
+  return permitRank(u.position)
 }
 
 interface Props {
@@ -142,7 +143,9 @@ export default function WorkerPicker({ serviceId, date, value, onChange }: Props
               className={`w-full flex items-center gap-2 px-3 py-1.5 text-left transition-colors ${picked ? 'bg-emerald-500/15' : 'hover:bg-white/5'}`}
             >
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${duty ? 'bg-emerald-400' : 'bg-white/20'}`} title={duty ? 'на смене' : 'не на смене'} />
-              <span className="flex-1 text-sm text-white/85 truncate">{u.full_name}</span>
+              {u.full_name
+                ? <span className="flex-1 text-sm text-white/85 truncate">{u.full_name}</span>
+                : <span className="flex-1 text-sm text-red-400/70 italic truncate">без ФИО — заполните в админке</span>}
               {u.position && <span className="text-[10px] text-white/35 truncate max-w-[40%]">{u.position}</span>}
               {picked && <span className="text-emerald-400 text-xs shrink-0">✓</span>}
             </button>

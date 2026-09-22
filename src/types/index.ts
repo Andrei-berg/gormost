@@ -302,9 +302,11 @@ export const PANELS: PanelConfig[] = [
     roleLabel: 'Планировщик смен',
   },
   {
+    // Временно убран из общей навигации (не готов к продакшену) — доступен
+    // только из админ-панели, см. src/app/admin/page.tsx, вкладка 'journal_planner'.
     id: 'journal', path: '/journal', title: 'Журнал планов',
     subtitle: 'Ежедневное планирование · объект × служба', emoji: '📒',
-    roles: ['BOSS', 'ADMIN'],
+    roles: ['ADMIN'],
     color: 'from-amber-600/40 to-amber-800/40 border-amber-500/30',
     roleLabel: 'Журнал ежедневного планирования',
   },
