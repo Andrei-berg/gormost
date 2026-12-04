@@ -2,7 +2,7 @@
 
 Веб-приложение для управления работами Лефортовского тоннеля ГБУ «Гормост».
 
-**Deploy:** https://gormost.vercel.app (логин: 0000, PIN: 1234)
+**Deploy:** https://gormost.vercel.app
 **Repo:** https://github.com/Andrei-berg/gormost
 
 ---
